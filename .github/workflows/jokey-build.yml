@@ -1,0 +1,64 @@
+name: Build JOKEY APK
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Find the project
+        run: |
+          set -e
+          ZIP=$(ls FloatingHelper*.zip 2>/dev/null | head -n 1 || true)
+          if [ -n "$ZIP" ]; then
+            echo "Found $ZIP at the repo root. Unzipping."
+            rm -rf project && mkdir project
+            unzip -q "$ZIP" -d project
+          elif [ -f settings.gradle ] || [ -f settings.gradle.kts ]; then
+            echo "Project files found at the repo root."
+            rm -rf project && mkdir project
+            cp -r . project/ 2>/dev/null || true
+          else
+            echo "::error::No FloatingHelper*.zip and no settings.gradle at the repo root. Upload the zip to the root of the repo."
+            exit 1
+          fi
+          SETTINGS=$(find project -maxdepth 2 -name settings.gradle -o -maxdepth 2 -name settings.gradle.kts | head -n 1)
+          if [ -z "$SETTINGS" ]; then
+            echo "::error::The zip has no settings.gradle at its top level."
+            exit 1
+          fi
+          DIR=$(dirname "$SETTINGS")
+          echo "PROJECT_DIR=$DIR" >> "$GITHUB_ENV"
+          echo "Gradle project is in: $DIR"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK pieces
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-34" "build-tools;34.0.0"
+
+      - uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: 8.2.1
+
+      - name: Build debug APK
+        working-directory: ${{ env.PROJECT_DIR }}
+        run: gradle --no-daemon clean assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: JOKEY-debug-apk
+          path: ${{ env.PROJECT_DIR }}/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
